@@ -134,6 +134,10 @@
 
 #ifdef HANDMADE_MATH__USE_SSE
 # include <xmmintrin.h>
+# if defined(__FMA__) || (defined(_MSC_VER) && defined(__AVX2__))
+#  define HANDMADE_MATH__USE_FMA 1
+#  include <immintrin.h>
+# endif
 #endif
 
 #ifdef HANDMADE_MATH__USE_NEON
@@ -1113,10 +1117,19 @@ static inline HMM_Vec4 HMM_LinearCombineV4M4(HMM_Vec4 Left, HMM_Mat4 Right)
 
     HMM_Vec4 Result;
 #ifdef HANDMADE_MATH__USE_SSE
-    Result.SSE = _mm_mul_ps(_mm_shuffle_ps(Left.SSE, Left.SSE, 0x00), Right.Columns[0].SSE);
-    Result.SSE = _mm_add_ps(Result.SSE, _mm_mul_ps(_mm_shuffle_ps(Left.SSE, Left.SSE, 0x55), Right.Columns[1].SSE));
-    Result.SSE = _mm_add_ps(Result.SSE, _mm_mul_ps(_mm_shuffle_ps(Left.SSE, Left.SSE, 0xaa), Right.Columns[2].SSE));
-    Result.SSE = _mm_add_ps(Result.SSE, _mm_mul_ps(_mm_shuffle_ps(Left.SSE, Left.SSE, 0xff), Right.Columns[3].SSE));
+    __m128 X = _mm_shuffle_ps(Left.SSE, Left.SSE, 0x00);
+    __m128 Y = _mm_shuffle_ps(Left.SSE, Left.SSE, 0x55);
+    __m128 Z = _mm_shuffle_ps(Left.SSE, Left.SSE, 0xaa);
+    __m128 W = _mm_shuffle_ps(Left.SSE, Left.SSE, 0xff);
+# ifdef HANDMADE_MATH__USE_FMA
+    __m128 Sum01 = _mm_fmadd_ps(X, Right.Columns[0].SSE, _mm_mul_ps(Y, Right.Columns[1].SSE));
+    __m128 Sum23 = _mm_fmadd_ps(Z, Right.Columns[2].SSE, _mm_mul_ps(W, Right.Columns[3].SSE));
+    Result.SSE = _mm_add_ps(Sum01, Sum23);
+# else
+    __m128 Sum01 = _mm_add_ps(_mm_mul_ps(X, Right.Columns[0].SSE), _mm_mul_ps(Y, Right.Columns[1].SSE));
+    __m128 Sum23 = _mm_add_ps(_mm_mul_ps(Z, Right.Columns[2].SSE), _mm_mul_ps(W, Right.Columns[3].SSE));
+    Result.SSE = _mm_add_ps(Sum01, Sum23);
+# endif
 #elif defined(HANDMADE_MATH__USE_NEON)
     Result.NEON = vmulq_laneq_f32(Right.Columns[0].NEON, Left.NEON, 0);
     Result.NEON = vfmaq_laneq_f32(Result.NEON, Right.Columns[1].NEON, Left.NEON, 1);

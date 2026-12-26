@@ -786,6 +786,69 @@ TEST(Multiplication, Mat4Vec4)
 #endif
 }
 
+TEST(Multiplication, LinearCombineV4M4Accuracy)
+{
+    HMM_Mat4 Matrix;
+    Matrix.Columns[0] = HMM_V4( 1.25f,  -2.75f,  0.375f,  4.125f);
+    Matrix.Columns[1] = HMM_V4(-3.50f,   0.625f, 5.25f,  -1.125f);
+    Matrix.Columns[2] = HMM_V4( 0.875f,  6.125f,-2.375f,  3.75f);
+    Matrix.Columns[3] = HMM_V4(-4.25f,   1.875f, 7.625f, -0.50f);
+
+    HMM_Vec4 Vectors[4];
+    Vectors[0] = HMM_V4( 0.3f,  -1.7f,   2.9f,  -0.7f);
+    Vectors[1] = HMM_V4(-13.4f,  7.2f,  -0.05f,  19.8f);
+    Vectors[2] = HMM_V4( 1.0f,  -1.0f,   1.0f,  -1.0f);
+    Vectors[3] = HMM_V4( 0.0f,   0.0f,   0.0f,   1.0f);
+
+    for (int Case = 0; Case < 4; ++Case)
+    {
+        HMM_Vec4 Vec = Vectors[Case];
+        HMM_Vec4 Result = HMM_LinearCombineV4M4(Vec, Matrix);
+        for (int Row = 0; Row < 4; ++Row)
+        {
+            double P0 = (double)Vec.Elements[0] * (double)Matrix.Elements[0][Row];
+            double P1 = (double)Vec.Elements[1] * (double)Matrix.Elements[1][Row];
+            double P2 = (double)Vec.Elements[2] * (double)Matrix.Elements[2][Row];
+            double P3 = (double)Vec.Elements[3] * (double)Matrix.Elements[3][Row];
+            double Exact = (P0 + P1) + (P2 + P3);
+            double AbsSum = fabs(P0) + fabs(P1) + fabs(P2) + fabs(P3);
+            float Tol = (float)(16.0 * (double)FLT_EPSILON * (AbsSum > 1.0 ? AbsSum : 1.0));
+            EXPECT_NEAR(Result.Elements[Row], (float)Exact, Tol);
+        }
+    }
+}
+
+TEST(Multiplication, Mat4Mat4Accuracy)
+{
+    HMM_Mat4 A;
+    A.Columns[0] = HMM_V4( 0.7f,  -1.3f,   2.1f,   0.4f);
+    A.Columns[1] = HMM_V4(-2.5f,   0.9f,  -0.6f,   3.2f);
+    A.Columns[2] = HMM_V4( 1.8f,   4.1f,  -1.7f,  -0.9f);
+    A.Columns[3] = HMM_V4(-0.3f,   2.2f,   3.5f,   1.6f);
+
+    HMM_Mat4 B;
+    B.Columns[0] = HMM_V4( 2.4f,  -0.8f,   1.5f,  -3.1f);
+    B.Columns[1] = HMM_V4(-1.1f,   3.7f,  -2.2f,   0.6f);
+    B.Columns[2] = HMM_V4( 0.5f,  -4.3f,   1.9f,   2.8f);
+    B.Columns[3] = HMM_V4(-3.6f,   1.2f,  -0.7f,   4.4f);
+
+    HMM_Mat4 Result = HMM_MulM4(A, B);
+    for (int Col = 0; Col < 4; ++Col)
+    {
+        for (int Row = 0; Row < 4; ++Row)
+        {
+            double P0 = (double)B.Elements[Col][0] * (double)A.Elements[0][Row];
+            double P1 = (double)B.Elements[Col][1] * (double)A.Elements[1][Row];
+            double P2 = (double)B.Elements[Col][2] * (double)A.Elements[2][Row];
+            double P3 = (double)B.Elements[Col][3] * (double)A.Elements[3][Row];
+            double Exact = (P0 + P1) + (P2 + P3);
+            double AbsSum = fabs(P0) + fabs(P1) + fabs(P2) + fabs(P3);
+            float Tol = (float)(16.0 * (double)FLT_EPSILON * (AbsSum > 1.0 ? AbsSum : 1.0));
+            EXPECT_NEAR(Result.Elements[Col][Row], (float)Exact, Tol);
+        }
+    }
+}
+
 TEST(Multiplication, QuaternionQuaternion)
 {
     HMM_Quat q1 = HMM_Q(1.0f, 2.0f, 3.0f, 4.0f);
