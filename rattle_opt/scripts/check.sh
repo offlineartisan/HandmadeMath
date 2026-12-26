@@ -6,7 +6,7 @@ RATTLE_OPT="$REPO_ROOT/rattle_opt"
 TOPIC_BRANCH="${1:-perf/linear-combine-v4m4-tree}"
 BUILD_DIR="$RATTLE_OPT/build/check"
 DISK_CACHE="${RATTLE_BAZEL_DISK_CACHE:-$HOME/.cache/rattle-bazel-disk-cache}"
-RATTLE_DSP="${RATTLE_DSP:-/home/offlineartisan/rattle}"
+RATTLE_DSP="${RATTLE_DSP:-${RATTLE_DSP:-$HOME/rattle}}"
 BAZEL_EXTRA=()
 if [ -d /usr/lib/jvm/java-27-openjdk ]; then
   BAZEL_EXTRA+=(--repo_env=JAVA_HOME=/usr/lib/jvm/java-27-openjdk)
