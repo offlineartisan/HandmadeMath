@@ -1,0 +1,93 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32
+from Rattle.handmademath_base.crate.given use
+    linear_combine_batch_base-given, mul_m4_base-given, mul_m4_batch_base-given
+from Rattle.handmademath_base.specs use lc_serial32
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub mul_m4_base {𝓁} : mul_m4_base-given {𝓁, _}
+mul_m4_base = record {
+  loop-col = λ now.
+    (now.col ≤ 4)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((c : ℕ) → c < now.col → (r : ℕ) → r < 4 →
+        clane_f32 now.out.old (c * 4 + r)
+        ≡ lc_serial32
+            (lane_f32 now.right.now (c * 4))
+            (lane_f32 now.right.now (c * 4 + 1))
+            (lane_f32 now.right.now (c * 4 + 2))
+            (lane_f32 now.right.now (c * 4 + 3))
+            (lane_f32 now.left.now r)
+            (lane_f32 now.left.now (4 + r))
+            (lane_f32 now.left.now (8 + r))
+            (lane_f32 now.left.now (12 + r)));
+  loop-col-measure = λ now. 4 - now.col;
+}
+
+abbrev pub linear_combine_batch_base {𝓁} : linear_combine_batch_base-given {𝓁, _}
+linear_combine_batch_base = record {
+  loop-k = λ now.
+    (now.k ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((j : ℕ) → j < now.k → (r : ℕ) → r < 4 →
+        clane_f32 now.out.old (4 * j + r)
+        ≡ lc_serial32
+            (lane_f32 now.vs.now (4 * j))
+            (lane_f32 now.vs.now (4 * j + 1))
+            (lane_f32 now.vs.now (4 * j + 2))
+            (lane_f32 now.vs.now (4 * j + 3))
+            (lane_f32 now.m.now r)
+            (lane_f32 now.m.now (4 + r))
+            (lane_f32 now.m.now (8 + r))
+            (lane_f32 now.m.now (12 + r)));
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub mul_m4_batch_base {𝓁} : mul_m4_batch_base-given {𝓁, _}
+mul_m4_batch_base = record {
+  loop-k = λ now.
+    (now.k ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((j : ℕ) → j < now.k → (c : ℕ) → c < 4 → (r : ℕ) → r < 4 →
+        clane_f32 now.out.old (16 * j + c * 4 + r)
+        ≡ lc_serial32
+            (lane_f32 now.rights.now (16 * j + c * 4))
+            (lane_f32 now.rights.now (16 * j + c * 4 + 1))
+            (lane_f32 now.rights.now (16 * j + c * 4 + 2))
+            (lane_f32 now.rights.now (16 * j + c * 4 + 3))
+            (lane_f32 now.lefts.now (16 * j + r))
+            (lane_f32 now.lefts.now (16 * j + 4 + r))
+            (lane_f32 now.lefts.now (16 * j + 8 + r))
+            (lane_f32 now.lefts.now (16 * j + 12 + r)));
+  loop-k-measure = λ now. now.n - now.k;
+  loop-col = λ now.
+    (now.col ≤ 4)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((j : ℕ) → j < now.k → (c : ℕ) → c < 4 → (r : ℕ) → r < 4 →
+        clane_f32 now.out.old (16 * j + c * 4 + r)
+        ≡ lc_serial32
+            (lane_f32 now.rights.now (16 * j + c * 4))
+            (lane_f32 now.rights.now (16 * j + c * 4 + 1))
+            (lane_f32 now.rights.now (16 * j + c * 4 + 2))
+            (lane_f32 now.rights.now (16 * j + c * 4 + 3))
+            (lane_f32 now.lefts.now (16 * j + r))
+            (lane_f32 now.lefts.now (16 * j + 4 + r))
+            (lane_f32 now.lefts.now (16 * j + 8 + r))
+            (lane_f32 now.lefts.now (16 * j + 12 + r)))
+    × ((c : ℕ) → c < now.col → (r : ℕ) → r < 4 →
+        clane_f32 now.out.old (16 * now.k + c * 4 + r)
+        ≡ lc_serial32
+            (lane_f32 now.rights.now (16 * now.k + c * 4))
+            (lane_f32 now.rights.now (16 * now.k + c * 4 + 1))
+            (lane_f32 now.rights.now (16 * now.k + c * 4 + 2))
+            (lane_f32 now.rights.now (16 * now.k + c * 4 + 3))
+            (lane_f32 now.lefts.now (16 * now.k + r))
+            (lane_f32 now.lefts.now (16 * now.k + 4 + r))
+            (lane_f32 now.lefts.now (16 * now.k + 8 + r))
+            (lane_f32 now.lefts.now (16 * now.k + 12 + r)));
+  loop-col-measure = λ now. 4 - now.col;
+}

@@ -1,0 +1,227 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified serial baseline kernels for HandmadeMath `HMM_LinearCombineV4M4` and `HMM_MulM4`.
+//!
+//! Reuses `@rattle_dsp_proofs//dsp_core::{add32, mul32}` and preserves the exact serial
+//! 4-term dependency chain `(((v0*c0 + v1*c1) + v2*c2) + v3*c3)` of unmodified upstream.
+
+use dsp_core::{add32, mul32};
+
+ghost { from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32 };
+ghost { from RattleIeee.Float use canonicalize };
+
+/// Scalar 4-term serial linear combination matching upstream `HMM_LinearCombineV4M4` per row.
+#[inline(always)]
+pub fn lc_scalar_serial(
+    v0: f32,
+    v1: f32,
+    v2: f32,
+    v3: f32,
+    c0: f32,
+    c1: f32,
+    c2: f32,
+    c3: f32,
+) -> f32
+    ensures { canonicalize result ≡ specs.lc_serial32 v0 v1 v2 v3 c0 c1 c2 c3 }
+{
+    let p0 = mul32(v0, c0);
+    let p1 = mul32(v1, c1);
+    let s01 = add32(p0, p1);
+    let p2 = mul32(v2, c2);
+    let s012 = add32(s01, p2);
+    let p3 = mul32(v3, c3);
+    add32(s012, p3)
+}
+
+/// Write 4 rows of serial `HMM_LinearCombineV4M4` at slice offsets `v_off`, `m_off`, `out_off`.
+#[inline(always)]
+fn store_lc4_serial(
+    v: &[f32],
+    v_off: usize,
+    m: &[f32],
+    m_off: usize,
+    out: &mut [f32],
+    out_off: usize,
+)
+    requires {
+        (v_off + 4 ≤ length v.now)
+        × (m_off + 16 ≤ length m.now)
+        × (out_off + 4 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures inside {
+        (r : ℕ) → r < 4 →
+            clane_f32 out.new (out_off + r)
+            ≡ specs.lc_serial32
+                (lane_f32 v.now v_off)
+                (lane_f32 v.now (v_off + 1))
+                (lane_f32 v.now (v_off + 2))
+                (lane_f32 v.now (v_off + 3))
+                (lane_f32 m.now (m_off + r))
+                (lane_f32 m.now (m_off + 4 + r))
+                (lane_f32 m.now (m_off + 8 + r))
+                (lane_f32 m.now (m_off + 12 + r))
+    }
+    ensures before {
+        (idx : ℕ) → idx < out_off → clane_f32 out.new idx ≡ clane_f32 out.old idx
+    }
+    ensures after {
+        (idx : ℕ) → out_off + 4 ≤ idx → clane_f32 out.new idx ≡ clane_f32 out.old idx
+    }
+{
+    let v0 = v[v_off];
+    let v1 = v[v_off + 1];
+    let v2 = v[v_off + 2];
+    let v3 = v[v_off + 3];
+    out[out_off] = lc_scalar_serial(v0, v1, v2, v3, m[m_off], m[m_off + 4], m[m_off + 8], m[m_off + 12]);
+    out[out_off + 1] = lc_scalar_serial(v0, v1, v2, v3, m[m_off + 1], m[m_off + 5], m[m_off + 9], m[m_off + 13]);
+    out[out_off + 2] = lc_scalar_serial(v0, v1, v2, v3, m[m_off + 2], m[m_off + 6], m[m_off + 10], m[m_off + 14]);
+    out[out_off + 3] = lc_scalar_serial(v0, v1, v2, v3, m[m_off + 3], m[m_off + 7], m[m_off + 11], m[m_off + 15]);
+}
+
+/// Serial `HMM_LinearCombineV4M4(v, m)` for column-major 4x4 matrix `m[col*4 + row]`.
+pub fn linear_combine_v4_m4_base(v: &[f32], m: &[f32], out: &mut [f32])
+    requires {
+        (4 ≤ length v.now)
+        × (16 ≤ length m.now)
+        × (4 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures rows {
+        (r : ℕ) → r < 4 →
+            clane_f32 out.new r ≡ specs.lc_row_serial32 v.now m.now r
+    }
+{
+    store_lc4_serial(v, 0, m, 0, out, 0);
+}
+
+/// Serial `HMM_MulM4(left, right)`: each column `col` is `HMM_LinearCombineV4M4(right.col, left)`.
+pub fn mul_m4_base(left: &[f32], right: &[f32], out: &mut [f32])
+    requires {
+        (16 ≤ length left.now)
+        × (16 ≤ length right.now)
+        × (16 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures cols {
+        (col : ℕ) → col < 4 → (r : ℕ) → r < 4 →
+            clane_f32 out.new (col * 4 + r)
+            ≡ specs.lc_serial32
+                (lane_f32 right.now (col * 4))
+                (lane_f32 right.now (col * 4 + 1))
+                (lane_f32 right.now (col * 4 + 2))
+                (lane_f32 right.now (col * 4 + 3))
+                (lane_f32 left.now r)
+                (lane_f32 left.now (4 + r))
+                (lane_f32 left.now (8 + r))
+                (lane_f32 left.now (12 + r))
+    }
+{
+    let mut col: usize = 0;
+    while col < 4 {
+        let base = col * 4;
+        store_lc4_serial(right, base, left, 0, out, base);
+        col += 1;
+    }
+}
+
+/// Batch serial `HMM_LinearCombineV4M4` over `n` Vec4 vectors against matrix `m`.
+pub fn linear_combine_batch_base(vs: &[f32], m: &[f32], out: &mut [f32], n: usize)
+    requires {
+        (n ≤ 65536)
+        × (4 * n ≤ length vs.now)
+        × (16 ≤ length m.now)
+        × (4 * n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < n → (r : ℕ) → r < 4 →
+            clane_f32 out.new (4 * k + r)
+            ≡ specs.lc_serial32
+                (lane_f32 vs.now (4 * k))
+                (lane_f32 vs.now (4 * k + 1))
+                (lane_f32 vs.now (4 * k + 2))
+                (lane_f32 vs.now (4 * k + 3))
+                (lane_f32 m.now r)
+                (lane_f32 m.now (4 + r))
+                (lane_f32 m.now (8 + r))
+                (lane_f32 m.now (12 + r))
+    }
+{
+    let mut k: usize = 0;
+    while k < n {
+        let base = 4 * k;
+        store_lc4_serial(vs, base, m, 0, out, base);
+        k += 1;
+    }
+}
+
+/// Batch serial `HMM_MulM4` over `n` pairs of 4x4 matrices.
+pub fn mul_m4_batch_base(lefts: &[f32], rights: &[f32], out: &mut [f32], n: usize)
+    requires {
+        (n ≤ 65536)
+        × (16 * n ≤ length lefts.now)
+        × (16 * n ≤ length rights.now)
+        × (16 * n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < n → (col : ℕ) → col < 4 → (r : ℕ) → r < 4 →
+            clane_f32 out.new (16 * k + col * 4 + r)
+            ≡ specs.lc_serial32
+                (lane_f32 rights.now (16 * k + col * 4))
+                (lane_f32 rights.now (16 * k + col * 4 + 1))
+                (lane_f32 rights.now (16 * k + col * 4 + 2))
+                (lane_f32 rights.now (16 * k + col * 4 + 3))
+                (lane_f32 lefts.now (16 * k + r))
+                (lane_f32 lefts.now (16 * k + 4 + r))
+                (lane_f32 lefts.now (16 * k + 8 + r))
+                (lane_f32 lefts.now (16 * k + 12 + r))
+    }
+{
+    let mut k: usize = 0;
+    while k < n {
+        let mbase = 16 * k;
+        let mut col: usize = 0;
+        while col < 4 {
+            let base = mbase + col * 4;
+            store_lc4_serial(rights, base, lefts, mbase, out, base);
+            col += 1;
+        }
+        k += 1;
+    }
+}
+
+#[test]
+fn test_linear_combine_and_mul_m4_base()
+    panics_only_if { ⊤ }
+{
+    let m: [f32; 16] = [
+        1.0, 2.0, 3.0, 4.0,
+        5.0, 6.0, 7.0, 8.0,
+        9.0, 10.0, 11.0, 12.0,
+        13.0, 14.0, 15.0, 16.0,
+    ];
+    let v: [f32; 4] = [1.0, 2.0, 3.0, 4.0];
+    let mut out_v: [f32; 4] = [0.0; 4];
+    linear_combine_v4_m4_base(&v, &m, &mut out_v);
+    assert_eq!(out_v[0], 90.0);
+    assert_eq!(out_v[1], 100.0);
+    assert_eq!(out_v[2], 110.0);
+    assert_eq!(out_v[3], 120.0);
+
+    let m2: [f32; 16] = [
+        17.0, 18.0, 19.0, 20.0,
+        21.0, 22.0, 23.0, 24.0,
+        25.0, 26.0, 27.0, 28.0,
+        29.0, 30.0, 31.0, 32.0,
+    ];
+    let mut out_m: [f32; 16] = [0.0; 16];
+    mul_m4_base(&m, &m2, &mut out_m);
+    assert_eq!(out_m[0], 538.0);
+    assert_eq!(out_m[1], 612.0);
+    assert_eq!(out_m[2], 686.0);
+    assert_eq!(out_m[3], 760.0);
+    assert_eq!(out_m[15], 1240.0);
+}

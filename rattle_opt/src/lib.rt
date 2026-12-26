@@ -1,0 +1,199 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for verified HandmadeMath `handmademath_base` (serial) and
+//! `handmademath_opt` (balanced 2-way tree & AVX2 `f32x8` FMA) kernels.
+
+// ============================================================================
+// Baseline (`handmademath_base`) exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_linear_combine_base(
+    v: &[f32],
+    m: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (4 ≤ length v.now)
+        × (16 ≤ length m.now)
+        × (4 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_base::linear_combine_v4_m4_base(v, m, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_mul_m4_base(
+    left: &[f32],
+    right: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (16 ≤ length left.now)
+        × (16 ≤ length right.now)
+        × (16 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_base::mul_m4_base(left, right, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_linear_combine_batch_base(
+    vs: &[f32],
+    m: &[f32],
+    out: &mut [f32],
+    n: usize,
+)
+    requires {
+        (n ≤ 65536)
+        × (4 * n ≤ length vs.now)
+        × (16 ≤ length m.now)
+        × (4 * n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_base::linear_combine_batch_base(vs, m, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_mul_m4_batch_base(
+    lefts: &[f32],
+    rights: &[f32],
+    out: &mut [f32],
+    n: usize,
+)
+    requires {
+        (n ≤ 65536)
+        × (16 * n ≤ length lefts.now)
+        × (16 * n ≤ length rights.now)
+        × (16 * n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_base::mul_m4_batch_base(lefts, rights, out, n);
+}
+
+// ============================================================================
+// Optimized (`handmademath_opt`) exports
+// ============================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_linear_combine_tree_opt(
+    v: &[f32],
+    m: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (4 ≤ length v.now)
+        × (16 ≤ length m.now)
+        × (4 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_opt::linear_combine_v4_m4_tree_opt(v, m, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_linear_combine_fma_opt(
+    v: &[f32],
+    m: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (4 ≤ length v.now)
+        × (16 ≤ length m.now)
+        × (4 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_opt::linear_combine_v4_m4_fma_opt(v, m, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_mul_m4_tree_opt(
+    left: &[f32],
+    right: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (16 ≤ length left.now)
+        × (16 ≤ length right.now)
+        × (16 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_opt::mul_m4_tree_opt(left, right, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_mul_m4_fma_opt(
+    left: &[f32],
+    right: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (16 ≤ length left.now)
+        × (16 ≤ length right.now)
+        × (16 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_opt::mul_m4_fma_opt(left, right, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_linear_combine_batch_tree_opt(
+    vs: &[f32],
+    m: &[f32],
+    out: &mut [f32],
+    n: usize,
+)
+    requires {
+        (n ≤ 65536)
+        × (4 * n ≤ length vs.now)
+        × (16 ≤ length m.now)
+        × (4 * n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_opt::linear_combine_batch_tree_opt(vs, m, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_linear_combine_batch_fma_opt(
+    vs: &[f32],
+    m: &[f32],
+    out: &mut [f32],
+    n: usize,
+)
+    requires {
+        (n ≤ 65536)
+        × (4 * n ≤ length vs.now)
+        × (16 ≤ length m.now)
+        × (4 * n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_opt::linear_combine_batch_fma_opt(vs, m, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn handmademath_rattle_mul_m4_batch_fma_opt(
+    lefts: &[f32],
+    rights: &[f32],
+    out: &mut [f32],
+    n: usize,
+)
+    requires {
+        (n ≤ 65536)
+        × (16 * n ≤ length lefts.now)
+        × (16 * n ≤ length rights.now)
+        × (16 * n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    handmademath_opt::mul_m4_batch_fma_opt(lefts, rights, out, n);
+}

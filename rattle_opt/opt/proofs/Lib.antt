@@ -1,0 +1,281 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, same_or_not
+from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, fma-canon-c
+from Rattle.dsp_core.specs.Lemmas.DotAlgebra use dot_4way_eq_seq_q
+from Rattle.dsp_core.specs.Lemmas.ErrorFloats use IsFinite, huge, real, tiny
+from Rattle.dsp_core.specs.Lemmas.ErrorLinear use atom, follows, linear, ◌&◌, ◌≤±◌
+from Rattle.dsp_core.specs.Lemmas.Estimate use add, add_product, check, given, mul
+from Rattle.dsp_core.specs.Lemmas.Near use Near, Near-of-canon, Near-self, ulp
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use elem_lane_f32, simd_add_cc, simd_fma, simd_mul
+from Rattle.handmademath_base.specs use lc_serial_q
+use Rattle.handmademath_opt.crate.needs
+from Rattle.handmademath_opt.specs use lc_fma_tree32, lc_tree32, lc_tree_q, vec4_q
+from RattleFloats.Solve.Rat use alike, atom as rat_atom, ring
+from RattleGenerated.Prelude use inl, inr
+from RattleIeee.Float use Float, binary32, canonicalize
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use whole, ◌*◌, ◌+◌, ◌≤◌
+from reals.Rational.Rat use ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌
+from std.Path use ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    (with_elements, auto, lanes, at_set_same, at_set_other, canon)
+
+-- ============================================================================
+-- Exact rational equivalence over ℚ via `dsp_core`'s `dot_4way_eq_seq_q`
+-- ============================================================================
+
+pub lc_tree_eq_serial_q :
+    (v0 v1 v2 v3 c0 c1 c2 c3 : ℚ)
+    → lc_tree_q v0 v1 v2 v3 c0 c1 c2 c3 ≡ lc_serial_q v0 v1 v2 v3 c0 c1 c2 c3
+lc_tree_eq_serial_q v0 v1 v2 v3 c0 c1 c2 c3 =
+    let h = dot_4way_eq_seq_q (vec4_q v0 v1 v2 v3) (vec4_q c0 c1 c2 c3) (suc zero) in
+    let strip_l :
+        lc_tree_q v0 v1 v2 v3 c0 c1 c2 c3
+        ≡ ((𝟘 +ℚ v0 *ℚ c0) +ℚ (𝟘 +ℚ v1 *ℚ c1))
+          +ℚ ((𝟘 +ℚ v2 *ℚ c2) +ℚ (𝟘 +ℚ v3 *ℚ c3)) =
+        ring (reify rat_atom) unfold alike in tt in
+    let strip_r :
+        ((((𝟘 +ℚ v0 *ℚ c0) +ℚ v1 *ℚ c1) +ℚ v2 *ℚ c2) +ℚ v3 *ℚ c3)
+        ≡ lc_serial_q v0 v1 v2 v3 c0 c1 c2 c3 =
+        ring (reify rat_atom) unfold alike in tt in
+    strip_l ∙ h ∙ strip_r
+
+-- ============================================================================
+-- Regime C forward rounding-error bounds via `dsp_core`'s `Near` / `Estimate`
+-- ============================================================================
+
+mod _ where
+  unfolding follows
+
+  pub lc_tree32_near :
+      (v0 v1 v2 v3 c0 c1 c2 c3 : Float) (s t : ℝ)
+      → IsFinite v0 → IsFinite v1 → IsFinite v2 → IsFinite v3
+      → IsFinite c0 → IsFinite c1 → IsFinite c2 → IsFinite c3
+      → (real v0 ≤± s) × (real v1 ≤± s) × (real v2 ≤± s) × (real v3 ≤± s)
+      → (real c0 ≤± t) × (real c1 ≤± t) × (real c2 ≤± t) × (real c3 ≤± t)
+      → (tiny ≤ s * t) × (whole 4 * (s * t) ≤ huge)
+      → Near (whole 4 * (s * t)) (whole 12 * ulp binary32 * (s * t))
+          (lc_tree32 v0 v1 v2 v3 c0 c1 c2 c3)
+          (((real v0 * real c0 + real v1 * real c1) + real v2 * real c2) + real v3 * real c3)
+  lc_tree32_near v0 v1 v2 v3 c0 c1 c2 c3 s t fv0 fv1 fv2 fv3 fc0 fc1 fc2 fc3 bv bc range =
+      let p0 = mul binary32 (given (Near-self s v0 fv0 bv.0)) (given (Near-self t c0 fc0 bc.0)) in
+      let p1 = mul binary32 (given (Near-self s v1 fv1 bv.1)) (given (Near-self t c1 fc1 bc.1)) in
+      let p2 = mul binary32 (given (Near-self s v2 fv2 bv.2)) (given (Near-self t c2 fc2 bc.2)) in
+      let p3 = mul binary32 (given (Near-self s v3 fv3 bv.3)) (given (Near-self t c3 fc3 bc.3)) in
+      let h = check {size = whole 4 * (s * t)} {error = whole 12 * ulp binary32 * (s * t)}
+          (add binary32 (add binary32 p0 p1) (add binary32 p2 p3))
+          (linear (bv.0 & bv.1 & bv.2 & bv.3 & bc.0 & bc.1 & bc.2 & bc.3 & range) (reify atom)) in
+      (h.0, linear h.1 (reify atom))
+
+  pub lc_tree32_canon_near :
+      (res v0 v1 v2 v3 c0 c1 c2 c3 : Float) (s t : ℝ)
+      → canonicalize res ≡ lc_tree32 v0 v1 v2 v3 c0 c1 c2 c3
+      → IsFinite v0 → IsFinite v1 → IsFinite v2 → IsFinite v3
+      → IsFinite c0 → IsFinite c1 → IsFinite c2 → IsFinite c3
+      → (real v0 ≤± s) × (real v1 ≤± s) × (real v2 ≤± s) × (real v3 ≤± s)
+      → (real c0 ≤± t) × (real c1 ≤± t) × (real c2 ≤± t) × (real c3 ≤± t)
+      → (tiny ≤ s * t) × (whole 4 * (s * t) ≤ huge)
+      → Near (whole 4 * (s * t)) (whole 12 * ulp binary32 * (s * t))
+          res
+          (((real v0 * real c0 + real v1 * real c1) + real v2 * real c2) + real v3 * real c3)
+  lc_tree32_canon_near res v0 v1 v2 v3 c0 c1 c2 c3 s t eq fv0 fv1 fv2 fv3 fc0 fc1 fc2 fc3 bv bc range =
+      Near-of-canon eq
+          (lc_tree32_near v0 v1 v2 v3 c0 c1 c2 c3 s t fv0 fv1 fv2 fv3 fc0 fc1 fc2 fc3 bv bc range)
+
+  pub lc_fma_tree32_near :
+      (v0 v1 v2 v3 c0 c1 c2 c3 : Float) (s t : ℝ)
+      → IsFinite v0 → IsFinite v1 → IsFinite v2 → IsFinite v3
+      → IsFinite c0 → IsFinite c1 → IsFinite c2 → IsFinite c3
+      → (real v0 ≤± s) × (real v1 ≤± s) × (real v2 ≤± s) × (real v3 ≤± s)
+      → (real c0 ≤± t) × (real c1 ≤± t) × (real c2 ≤± t) × (real c3 ≤± t)
+      → (tiny ≤ s * t) × (whole 4 * (s * t) ≤ huge)
+      → Near (whole 4 * (s * t)) (whole 10 * ulp binary32 * (s * t))
+          (lc_fma_tree32 v0 v1 v2 v3 c0 c1 c2 c3)
+          (((real v0 * real c0 + real v1 * real c1) + real v2 * real c2) + real v3 * real c3)
+  lc_fma_tree32_near v0 v1 v2 v3 c0 c1 c2 c3 s t fv0 fv1 fv2 fv3 fc0 fc1 fc2 fc3 bv bc range =
+      let p1 = mul binary32 (given (Near-self s v1 fv1 bv.1)) (given (Near-self t c1 fc1 bc.1)) in
+      let s01 = add_product binary32
+          (given (Near-self s v0 fv0 bv.0))
+          (given (Near-self t c0 fc0 bc.0))
+          p1 in
+      let p3 = mul binary32 (given (Near-self s v3 fv3 bv.3)) (given (Near-self t c3 fc3 bc.3)) in
+      let s23 = add_product binary32
+          (given (Near-self s v2 fv2 bv.2))
+          (given (Near-self t c2 fc2 bc.2))
+          p3 in
+      let h = check {size = whole 4 * (s * t)} {error = whole 10 * ulp binary32 * (s * t)}
+          (add binary32 s01 s23)
+          (linear (bv.0 & bv.1 & bv.2 & bv.3 & bc.0 & bc.1 & bc.2 & bc.3 & range) (reify atom)) in
+      (h.0, linear h.1 (reify atom))
+
+  pub lc_fma_tree32_canon_near :
+      (res v0 v1 v2 v3 c0 c1 c2 c3 : Float) (s t : ℝ)
+      → canonicalize res ≡ lc_fma_tree32 v0 v1 v2 v3 c0 c1 c2 c3
+      → IsFinite v0 → IsFinite v1 → IsFinite v2 → IsFinite v3
+      → IsFinite c0 → IsFinite c1 → IsFinite c2 → IsFinite c3
+      → (real v0 ≤± s) × (real v1 ≤± s) × (real v2 ≤± s) × (real v3 ≤± s)
+      → (real c0 ≤± t) × (real c1 ≤± t) × (real c2 ≤± t) × (real c3 ≤± t)
+      → (tiny ≤ s * t) × (whole 4 * (s * t) ≤ huge)
+      → Near (whole 4 * (s * t)) (whole 10 * ulp binary32 * (s * t))
+          res
+          (((real v0 * real c0 + real v1 * real c1) + real v2 * real c2) + real v3 * real c3)
+  lc_fma_tree32_canon_near res v0 v1 v2 v3 c0 c1 c2 c3 s t eq fv0 fv1 fv2 fv3 fc0 fc1 fc2 fc3 bv bc range =
+      Near-of-canon eq
+          (lc_fma_tree32_near v0 v1 v2 v3 c0 c1 c2 c3 s t fv0 fv1 fv2 fv3 fc0 fc1 fc2 fc3 bv bc range)
+
+-- ============================================================================
+-- Load / splat / SIMD lane-extraction proofs
+-- ============================================================================
+
+pub load_col4-returns {𝓁} : needs.load_col4-returns-goal {𝓁}
+load_col4-returns known zero _ = grind default_tactic
+load_col4-returns known (suc zero) _ = grind default_tactic
+load_col4-returns known (suc (suc zero)) _ = grind default_tactic
+load_col4-returns known (suc (suc (suc zero))) _ = grind default_tactic
+load_col4-returns known (suc (suc (suc (suc _)))) lt = absurd omega
+
+pub load_col4_dup8-returns-clause-lo {𝓁} : needs.load_col4_dup8-returns-clause-lo-goal {𝓁}
+load_col4_dup8-returns-clause-lo known zero _ = grind default_tactic
+load_col4_dup8-returns-clause-lo known (suc zero) _ = grind default_tactic
+load_col4_dup8-returns-clause-lo known (suc (suc zero)) _ = grind default_tactic
+load_col4_dup8-returns-clause-lo known (suc (suc (suc zero))) _ = grind default_tactic
+load_col4_dup8-returns-clause-lo known (suc (suc (suc (suc _)))) lt = absurd omega
+
+pub load_col4_dup8-returns-clause-hi {𝓁} : needs.load_col4_dup8-returns-clause-hi-goal {𝓁}
+load_col4_dup8-returns-clause-hi known zero _ = grind default_tactic
+load_col4_dup8-returns-clause-hi known (suc zero) _ = grind default_tactic
+load_col4_dup8-returns-clause-hi known (suc (suc zero)) _ = grind default_tactic
+load_col4_dup8-returns-clause-hi known (suc (suc (suc zero))) _ = grind default_tactic
+load_col4_dup8-returns-clause-hi known (suc (suc (suc (suc _)))) lt = absurd omega
+
+pub splat_pair_f32x8-returns-clause-lo {𝓁} : needs.splat_pair_f32x8-returns-clause-lo-goal {𝓁}
+splat_pair_f32x8-returns-clause-lo known zero _ = grind default_tactic
+splat_pair_f32x8-returns-clause-lo known (suc zero) _ = grind default_tactic
+splat_pair_f32x8-returns-clause-lo known (suc (suc zero)) _ = grind default_tactic
+splat_pair_f32x8-returns-clause-lo known (suc (suc (suc zero))) _ = grind default_tactic
+splat_pair_f32x8-returns-clause-lo known (suc (suc (suc (suc _)))) lt = absurd omega
+
+pub splat_pair_f32x8-returns-clause-hi {𝓁} : needs.splat_pair_f32x8-returns-clause-hi-goal {𝓁}
+splat_pair_f32x8-returns-clause-hi known zero _ = grind default_tactic
+splat_pair_f32x8-returns-clause-hi known (suc zero) _ = grind default_tactic
+splat_pair_f32x8-returns-clause-hi known (suc (suc zero)) _ = grind default_tactic
+splat_pair_f32x8-returns-clause-hi known (suc (suc (suc zero))) _ = grind default_tactic
+splat_pair_f32x8-returns-clause-hi known (suc (suc (suc (suc _)))) lt = absurd omega
+
+pub lc_f32x4_tree-returns {𝓁} : needs.lc_f32x4_tree-returns-goal {𝓁}
+lc_f32x4_tree-returns known l lt =
+    let ht0 = simd_mul known.args.v0 known.args.c0 known.mul-t0.result l known.mul-t0.ensures.value omega omega in
+    let ht1 = simd_mul known.args.v1 known.args.c1 known.mul-t1.result l known.mul-t1.ensures.value omega omega in
+    let ht2 = simd_mul known.args.v2 known.args.c2 known.mul-t2.result l known.mul-t2.ensures.value omega omega in
+    let ht3 = simd_mul known.args.v3 known.args.c3 known.mul-t3.result l known.mul-t3.ensures.value omega omega in
+    let hs01 = simd_add_cc known.mul-t0.result known.mul-t1.result known.add-s01.result l known.add-s01.ensures.value omega omega in
+    let hs23 = simd_add_cc known.mul-t2.result known.mul-t3.result known.add-s23.result l known.add-s23.ensures.value omega omega in
+    let hres = simd_add_cc known.add-s01.result known.add-s23.result known.add.result l known.add.ensures.value omega omega in
+    grind_qf only (ht0, ht1, ht2, ht3, hs01, hs23, hres)
+
+pub lc_f32x4_fma-returns {𝓁} : needs.lc_f32x4_fma-returns-goal {𝓁}
+lc_f32x4_fma-returns known l lt =
+    let ht1 = simd_mul known.args.v1 known.args.c1 known.mul-t1.result l known.mul-t1.ensures.value omega omega in
+    let hs01 = simd_fma known.args.v0 known.args.c0 known.mul-t1.result known.mul_add-s01.result l known.mul_add-s01.ensures.value omega omega omega in
+    let hc01 = fma-canon-c binary32 (lane_f32 known.args.v0 l) (lane_f32 known.args.c0 l) (lane_f32 known.mul-t1.result l) in
+    let ht3 = simd_mul known.args.v3 known.args.c3 known.mul-t3.result l known.mul-t3.ensures.value omega omega in
+    let hs23 = simd_fma known.args.v2 known.args.c2 known.mul-t3.result known.mul_add-s23.result l known.mul_add-s23.ensures.value omega omega omega in
+    let hc23 = fma-canon-c binary32 (lane_f32 known.args.v2 l) (lane_f32 known.args.c2 l) (lane_f32 known.mul-t3.result l) in
+    let hres = simd_add_cc known.mul_add-s01.result known.mul_add-s23.result known.add.result l known.add.ensures.value omega omega in
+    grind_qf only (ht1, hs01, hc01, ht3, hs23, hc23, hres)
+
+pub lc_f32x8_fma-returns {𝓁} : needs.lc_f32x8_fma-returns-goal {𝓁}
+lc_f32x8_fma-returns known l lt =
+    let ht1 = simd_mul known.args.v1 known.args.c1 known.mul-t1.result l known.mul-t1.ensures.value omega omega in
+    let hs01 = known.fir_mac_fma_f32x8-s01.ensures.value l lt in
+    let hc01 = fma-canon-c binary32 (lane_f32 known.args.v0 l) (lane_f32 known.args.c0 l) (lane_f32 known.mul-t1.result l) in
+    let ht3 = simd_mul known.args.v3 known.args.c3 known.mul-t3.result l known.mul-t3.ensures.value omega omega in
+    let hs23 = known.fir_mac_fma_f32x8-s23.ensures.value l lt in
+    let hc23 = fma-canon-c binary32 (lane_f32 known.args.v2 l) (lane_f32 known.args.c2 l) (lane_f32 known.mul-t3.result l) in
+    let hres = simd_add_cc known.fir_mac_fma_f32x8-s01.result known.fir_mac_fma_f32x8-s23.result known.add.result l known.add.ensures.value omega omega in
+    grind_qf only (ht1, hs01, hc01, ht3, hs23, hc23, hres)
+
+pub store_lc8_fma-returns-clause-first {𝓁} : needs.store_lc8_fma-returns-clause-first-goal {𝓁}
+store_lc8_fma-returns-clause-first known r hr =
+    let hs = known.store_f32x8.ensures.inside r omega in
+    let hlc = known.lc_f32x8_fma-res.ensures.value r omega in
+    let hv0 = known.splat_pair_f32x8-v0.ensures.lo r hr in
+    let hv1 = known.splat_pair_f32x8-v1.ensures.lo r hr in
+    let hv2 = known.splat_pair_f32x8-v2.ensures.lo r hr in
+    let hv3 = known.splat_pair_f32x8-v3.ensures.lo r hr in
+    let hp0 = elem_lane_f32 known.to_array-pair.result 0 0 known.element-pair.value omega known.element-pair.is in
+    let hp1 = elem_lane_f32 known.to_array-pair.result 1 1 known.element-pair-3.value omega known.element-pair-3.is in
+    let hp2 = elem_lane_f32 known.to_array-pair.result 2 2 known.element-pair-5.value omega known.element-pair-5.is in
+    let hp3 = elem_lane_f32 known.to_array-pair.result 3 3 known.element-pair-7.value omega known.element-pair-7.is in
+    let hl0 = known.load_f32x8.ensures.value 0 omega in
+    let hl1 = known.load_f32x8.ensures.value 1 omega in
+    let hl2 = known.load_f32x8.ensures.value 2 omega in
+    let hl3 = known.load_f32x8.ensures.value 3 omega in
+    grind_qf only (known.end-out, hs, hlc, hv0, hv1, hv2, hv3, hp0, hp1, hp2, hp3, hl0, hl1, hl2, hl3, known.to_array-pair.ensures.value)
+
+pub mul_m4_batch_fma_opt-loop-k-preserved {𝓁} :
+    needs.mul_m4_batch_fma_opt-loop-k-preserved-goal {𝓁}
+mul_m4_batch_fma_opt-loop-k-preserved known =
+    let step :
+        (j : ℕ) → j < known.k.result → (c : ℕ) → c < 4 → (r : ℕ) → r < 4 →
+            clane_f32 known.borrow-store_lc8_fma-2.new (16 *ℕ j +ℕ c *ℕ 4 +ℕ r)
+            ≡ lc_fma_tree32
+                (lane_f32 known.args.rights.now (16 *ℕ j +ℕ c *ℕ 4))
+                (lane_f32 known.args.rights.now (16 *ℕ j +ℕ c *ℕ 4 +ℕ 1))
+                (lane_f32 known.args.rights.now (16 *ℕ j +ℕ c *ℕ 4 +ℕ 2))
+                (lane_f32 known.args.rights.now (16 *ℕ j +ℕ c *ℕ 4 +ℕ 3))
+                (lane_f32 known.args.lefts.now (16 *ℕ j +ℕ r))
+                (lane_f32 known.args.lefts.now (16 *ℕ j +ℕ 4 +ℕ r))
+                (lane_f32 known.args.lefts.now (16 *ℕ j +ℕ 8 +ℕ r))
+                (lane_f32 known.args.lefts.now (16 *ℕ j +ℕ 12 +ℕ r)) =
+        λ j hj c hc r hr.
+          elim (same_or_not j known.loop-k.k) [
+            inl eq ↦
+              let h0 = known.load_col4_dup8-c0.ensures.lo r hr in
+              let h1 = known.load_col4_dup8-c1.ensures.lo r hr in
+              let h2 = known.load_col4_dup8-c2.ensures.lo r hr in
+              let h3 = known.load_col4_dup8-c3.ensures.lo r hr in
+              let h0h = known.load_col4_dup8-c0.ensures.hi r hr in
+              let h1h = known.load_col4_dup8-c1.ensures.hi r hr in
+              let h2h = known.load_col4_dup8-c2.ensures.hi r hr in
+              let h3h = known.load_col4_dup8-c3.ensures.hi r hr in
+              elim (same_or_not c 0) [
+                inl ec0 ↦
+                  let hb = known.store_lc8_fma-2.ensures.before (16 *ℕ j +ℕ c *ℕ 4 +ℕ r) omega in
+                  let hf = known.store_lc8_fma.ensures.first r hr in
+                  grind_qf only (eq, ec0, hb, hf, h0, h1, h2, h3, known.mbase.is)
+              | inr nec0 ↦
+                elim (same_or_not c 1) [
+                  inl ec1 ↦
+                    let hb = known.store_lc8_fma-2.ensures.before (16 *ℕ j +ℕ c *ℕ 4 +ℕ r) omega in
+                    let hs = known.store_lc8_fma.ensures.second r hr in
+                    grind_qf only (eq, ec1, hb, hs, h0h, h1h, h2h, h3h, known.mbase.is)
+                | inr nec1 ↦
+                  elim (same_or_not c 2) [
+                    inl ec2 ↦
+                      let hf = known.store_lc8_fma-2.ensures.first r hr in
+                      grind_qf only (eq, ec2, hf, h0, h1, h2, h3, known.mbase.is)
+                  | inr nec2 ↦
+                    let hs = known.store_lc8_fma-2.ensures.second r hr in
+                    grind_qf only (eq, nec0, nec1, nec2, hc, hs, h0h, h1h, h2h, h3h, known.mbase.is)
+                  ]
+                ]
+              ]
+          | inr neq ↦
+              let hb2 = known.store_lc8_fma-2.ensures.before (16 *ℕ j +ℕ c *ℕ 4 +ℕ r) omega in
+              let hb1 = known.store_lc8_fma.ensures.before (16 *ℕ j +ℕ c *ℕ 4 +ℕ r) omega in
+              let hi = known.loop-k.invariant.2 j omega c hc r hr in
+              grind_qf only (hb2, hb1, hi)
+          ] in
+    ( omega
+    , known.store_lc8_fma-2.ensures.len ∙ known.store_lc8_fma.ensures.len ∙ known.loop-k.invariant.1
+    , step
+    )

@@ -1,0 +1,559 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified optimized SIMD kernels for HandmadeMath `HMM_LinearCombineV4M4` and `HMM_MulM4`.
+//!
+//! - Balanced 2-way tree `(t0 + t1) + (t2 + t3)` on `f32x4` (matches x86-64 SSE2 native backport).
+//! - Balanced 2-way FMA `fma(v0, c0, v1*c1) + fma(v2, c2, v3*c3)` on `f32x4` and AVX2 `f32x8`,
+//!   reusing `@rattle_dsp_proofs//dsp_core::{load_f32x8, store_f32x8, fir_mac_fma_f32x8}`.
+
+use core::simd::StdFloat;
+use core::simd::prelude::*;
+use dsp_core::{fir_mac_fma_f32x8, load_f32x8, store_f32x8};
+
+ghost { from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32 };
+
+/// Load 4 floats of a matrix column into `f32x4`.
+#[inline(always)]
+fn load_col4(m: &[f32], off: usize) -> f32x4
+    requires { off + 4 ≤ length m.now }
+    ensures { (r : ℕ) → r < 4 → lane_f32 result r ≡ lane_f32 m.now (off + r) }
+{
+    f32x4::from_array([m[off], m[off + 1], m[off + 2], m[off + 3]])
+}
+
+/// Load 4 floats of a matrix column duplicated across both 128-bit halves of `f32x8`.
+#[inline(always)]
+fn load_col4_dup8(m: &[f32], off: usize) -> f32x8
+    requires { off + 4 ≤ length m.now }
+    ensures lo { (r : ℕ) → r < 4 → lane_f32 result r ≡ lane_f32 m.now (off + r) }
+    ensures hi { (r : ℕ) → r < 4 → lane_f32 result (4 + r) ≡ lane_f32 m.now (off + r) }
+{
+    let a0 = m[off];
+    let a1 = m[off + 1];
+    let a2 = m[off + 2];
+    let a3 = m[off + 3];
+    f32x8::from_array([a0, a1, a2, a3, a0, a1, a2, a3])
+}
+
+/// 4-lane balanced 2-way tree linear combination `(v0*c0 + v1*c1) + (v2*c2 + v3*c3)`.
+#[inline(always)]
+pub fn lc_f32x4_tree(
+    v0: f32x4,
+    v1: f32x4,
+    v2: f32x4,
+    v3: f32x4,
+    c0: f32x4,
+    c1: f32x4,
+    c2: f32x4,
+    c3: f32x4,
+) -> f32x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            clane_f32 result l
+            ≡ specs.lc_tree32
+                (lane_f32 v0 l) (lane_f32 v1 l) (lane_f32 v2 l) (lane_f32 v3 l)
+                (lane_f32 c0 l) (lane_f32 c1 l) (lane_f32 c2 l) (lane_f32 c3 l)
+    }
+{
+    let t0 = v0 * c0;
+    let t1 = v1 * c1;
+    let t2 = v2 * c2;
+    let t3 = v3 * c3;
+    let s01 = t0 + t1;
+    let s23 = t2 + t3;
+    s01 + s23
+}
+
+/// 4-lane balanced 2-way FMA linear combination `fma(v0, c0, v1*c1) + fma(v2, c2, v3*c3)`.
+#[inline(always)]
+pub fn lc_f32x4_fma(
+    v0: f32x4,
+    v1: f32x4,
+    v2: f32x4,
+    v3: f32x4,
+    c0: f32x4,
+    c1: f32x4,
+    c2: f32x4,
+    c3: f32x4,
+) -> f32x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            clane_f32 result l
+            ≡ specs.lc_fma_tree32
+                (lane_f32 v0 l) (lane_f32 v1 l) (lane_f32 v2 l) (lane_f32 v3 l)
+                (lane_f32 c0 l) (lane_f32 c1 l) (lane_f32 c2 l) (lane_f32 c3 l)
+    }
+{
+    let t1 = v1 * c1;
+    let s01 = v0.mul_add(c0, t1);
+    let t3 = v3 * c3;
+    let s23 = v2.mul_add(c2, t3);
+    s01 + s23
+}
+
+/// 8-lane AVX2 balanced 2-way FMA linear combination reusing `dsp_core::fir_mac_fma_f32x8`.
+#[inline(always)]
+pub fn lc_f32x8_fma(
+    v0: f32x8,
+    v1: f32x8,
+    v2: f32x8,
+    v3: f32x8,
+    c0: f32x8,
+    c1: f32x8,
+    c2: f32x8,
+    c3: f32x8,
+) -> f32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            clane_f32 result l
+            ≡ specs.lc_fma_tree32
+                (lane_f32 v0 l) (lane_f32 v1 l) (lane_f32 v2 l) (lane_f32 v3 l)
+                (lane_f32 c0 l) (lane_f32 c1 l) (lane_f32 c2 l) (lane_f32 c3 l)
+    }
+{
+    let t1 = v1 * c1;
+    let s01 = fir_mac_fma_f32x8(t1, v0, c0);
+    let t3 = v3 * c3;
+    let s23 = fir_mac_fma_f32x8(t3, v2, c2);
+    s01 + s23
+}
+
+/// Store 4 lanes of `f32x4` balanced 2-way tree at slice offsets.
+#[inline(always)]
+fn store_lc4_tree(
+    v: &[f32],
+    v_off: usize,
+    c0: f32x4,
+    c1: f32x4,
+    c2: f32x4,
+    c3: f32x4,
+    out: &mut [f32],
+    out_off: usize,
+)
+    requires {
+        (v_off + 4 ≤ length v.now)
+        × (out_off + 4 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures inside {
+        (r : ℕ) → r < 4 →
+            clane_f32 out.new (out_off + r)
+            ≡ specs.lc_tree32
+                (lane_f32 v.now v_off)
+                (lane_f32 v.now (v_off + 1))
+                (lane_f32 v.now (v_off + 2))
+                (lane_f32 v.now (v_off + 3))
+                (lane_f32 c0 r)
+                (lane_f32 c1 r)
+                (lane_f32 c2 r)
+                (lane_f32 c3 r)
+    }
+    ensures before {
+        (idx : ℕ) → idx < out_off → clane_f32 out.new idx ≡ clane_f32 out.old idx
+    }
+    ensures after {
+        (idx : ℕ) → out_off + 4 ≤ idx → clane_f32 out.new idx ≡ clane_f32 out.old idx
+    }
+{
+    let v0 = f32x4::splat(v[v_off]);
+    let v1 = f32x4::splat(v[v_off + 1]);
+    let v2 = f32x4::splat(v[v_off + 2]);
+    let v3 = f32x4::splat(v[v_off + 3]);
+    let res = lc_f32x4_tree(v0, v1, v2, v3, c0, c1, c2, c3).to_array();
+    out[out_off] = res[0];
+    out[out_off + 1] = res[1];
+    out[out_off + 2] = res[2];
+    out[out_off + 3] = res[3];
+}
+
+/// Store 4 lanes of `f32x4` balanced 2-way FMA tree at slice offsets.
+#[inline(always)]
+fn store_lc4_fma(
+    v: &[f32],
+    v_off: usize,
+    c0: f32x4,
+    c1: f32x4,
+    c2: f32x4,
+    c3: f32x4,
+    out: &mut [f32],
+    out_off: usize,
+)
+    requires {
+        (v_off + 4 ≤ length v.now)
+        × (out_off + 4 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures inside {
+        (r : ℕ) → r < 4 →
+            clane_f32 out.new (out_off + r)
+            ≡ specs.lc_fma_tree32
+                (lane_f32 v.now v_off)
+                (lane_f32 v.now (v_off + 1))
+                (lane_f32 v.now (v_off + 2))
+                (lane_f32 v.now (v_off + 3))
+                (lane_f32 c0 r)
+                (lane_f32 c1 r)
+                (lane_f32 c2 r)
+                (lane_f32 c3 r)
+    }
+    ensures before {
+        (idx : ℕ) → idx < out_off → clane_f32 out.new idx ≡ clane_f32 out.old idx
+    }
+    ensures after {
+        (idx : ℕ) → out_off + 4 ≤ idx → clane_f32 out.new idx ≡ clane_f32 out.old idx
+    }
+{
+    let v0 = f32x4::splat(v[v_off]);
+    let v1 = f32x4::splat(v[v_off + 1]);
+    let v2 = f32x4::splat(v[v_off + 2]);
+    let v3 = f32x4::splat(v[v_off + 3]);
+    let res = lc_f32x4_fma(v0, v1, v2, v3, c0, c1, c2, c3).to_array();
+    out[out_off] = res[0];
+    out[out_off + 1] = res[1];
+    out[out_off + 2] = res[2];
+    out[out_off + 3] = res[3];
+}
+
+/// Broadcast a pair of scalar floats `[a, a, a, a, b, b, b, b]` into `f32x8`.
+#[inline(always)]
+fn splat_pair_f32x8(a: f32, b: f32) -> f32x8
+    ensures lo { (r : ℕ) → r < 4 → lane_f32 result r ≡ a }
+    ensures hi { (r : ℕ) → r < 4 → lane_f32 result (4 + r) ≡ b }
+{
+    f32x8::from_array([a, a, a, a, b, b, b, b])
+}
+
+/// Store 2 Vec4 results (8 lanes) via AVX2 `f32x8` balanced FMA,
+/// reusing `dsp_core::{load_f32x8, store_f32x8, fir_mac_fma_f32x8}`.
+#[inline(always)]
+fn store_lc8_fma(
+    vs: &[f32],
+    v_off: usize,
+    c0: f32x8,
+    c1: f32x8,
+    c2: f32x8,
+    c3: f32x8,
+    out: &mut [f32],
+    out_off: usize,
+)
+    requires {
+        (v_off + 8 ≤ length vs.now)
+        × (out_off + 8 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures first {
+        (r : ℕ) → r < 4 →
+            clane_f32 out.new (out_off + r)
+            ≡ specs.lc_fma_tree32
+                (lane_f32 vs.now v_off)
+                (lane_f32 vs.now (v_off + 1))
+                (lane_f32 vs.now (v_off + 2))
+                (lane_f32 vs.now (v_off + 3))
+                (lane_f32 c0 r)
+                (lane_f32 c1 r)
+                (lane_f32 c2 r)
+                (lane_f32 c3 r)
+    }
+    ensures second {
+        (r : ℕ) → r < 4 →
+            clane_f32 out.new (out_off + 4 + r)
+            ≡ specs.lc_fma_tree32
+                (lane_f32 vs.now (v_off + 4))
+                (lane_f32 vs.now (v_off + 5))
+                (lane_f32 vs.now (v_off + 6))
+                (lane_f32 vs.now (v_off + 7))
+                (lane_f32 c0 (4 + r))
+                (lane_f32 c1 (4 + r))
+                (lane_f32 c2 (4 + r))
+                (lane_f32 c3 (4 + r))
+    }
+    ensures before {
+        (idx : ℕ) → idx < out_off → clane_f32 out.new idx ≡ clane_f32 out.old idx
+    }
+    ensures after {
+        (idx : ℕ) → out_off + 8 ≤ idx → clane_f32 out.new idx ≡ clane_f32 out.old idx
+    }
+{
+    let pair = load_f32x8(vs, v_off).to_array();
+    let v0 = splat_pair_f32x8(pair[0], pair[4]);
+    let v1 = splat_pair_f32x8(pair[1], pair[5]);
+    let v2 = splat_pair_f32x8(pair[2], pair[6]);
+    let v3 = splat_pair_f32x8(pair[3], pair[7]);
+    let res = lc_f32x8_fma(v0, v1, v2, v3, c0, c1, c2, c3);
+    store_f32x8(out, out_off, res);
+}
+
+/// Optimized `HMM_LinearCombineV4M4` using `f32x4` balanced 2-way tree.
+#[inline(never)]
+pub fn linear_combine_v4_m4_tree_opt(v: &[f32], m: &[f32], out: &mut [f32])
+    requires {
+        (4 ≤ length v.now)
+        × (16 ≤ length m.now)
+        × (4 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures rows {
+        (r : ℕ) → r < 4 →
+            clane_f32 out.new r ≡ specs.lc_row_tree32 v.now m.now r
+    }
+{
+    let c0 = load_col4(m, 0);
+    let c1 = load_col4(m, 4);
+    let c2 = load_col4(m, 8);
+    let c3 = load_col4(m, 12);
+    store_lc4_tree(v, 0, c0, c1, c2, c3, out, 0);
+}
+
+/// Optimized `HMM_LinearCombineV4M4` using `f32x4` balanced 2-way FMA tree.
+#[inline(never)]
+pub fn linear_combine_v4_m4_fma_opt(v: &[f32], m: &[f32], out: &mut [f32])
+    requires {
+        (4 ≤ length v.now)
+        × (16 ≤ length m.now)
+        × (4 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures rows {
+        (r : ℕ) → r < 4 →
+            clane_f32 out.new r ≡ specs.lc_row_fma_tree32 v.now m.now r
+    }
+{
+    let c0 = load_col4(m, 0);
+    let c1 = load_col4(m, 4);
+    let c2 = load_col4(m, 8);
+    let c3 = load_col4(m, 12);
+    store_lc4_fma(v, 0, c0, c1, c2, c3, out, 0);
+}
+
+/// Optimized `HMM_MulM4` using `f32x4` balanced 2-way tree across all 4 columns.
+#[inline(never)]
+pub fn mul_m4_tree_opt(left: &[f32], right: &[f32], out: &mut [f32])
+    requires {
+        (16 ≤ length left.now)
+        × (16 ≤ length right.now)
+        × (16 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures cols {
+        (col : ℕ) → col < 4 → (r : ℕ) → r < 4 →
+            clane_f32 out.new (col * 4 + r)
+            ≡ specs.lc_tree32
+                (lane_f32 right.now (col * 4))
+                (lane_f32 right.now (col * 4 + 1))
+                (lane_f32 right.now (col * 4 + 2))
+                (lane_f32 right.now (col * 4 + 3))
+                (lane_f32 left.now r)
+                (lane_f32 left.now (4 + r))
+                (lane_f32 left.now (8 + r))
+                (lane_f32 left.now (12 + r))
+    }
+{
+    let c0 = load_col4(left, 0);
+    let c1 = load_col4(left, 4);
+    let c2 = load_col4(left, 8);
+    let c3 = load_col4(left, 12);
+    let mut col: usize = 0;
+    while col < 4 {
+        let base = col * 4;
+        store_lc4_tree(right, base, c0, c1, c2, c3, out, base);
+        col += 1;
+    }
+}
+
+/// Optimized `HMM_MulM4` computing 2 columns per AVX2 `f32x8` balanced FMA vector,
+/// reusing `dsp_core::{load_f32x8, store_f32x8, fir_mac_fma_f32x8}`.
+#[inline(never)]
+pub fn mul_m4_fma_opt(left: &[f32], right: &[f32], out: &mut [f32])
+    requires {
+        (16 ≤ length left.now)
+        × (16 ≤ length right.now)
+        × (16 ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures cols {
+        (col : ℕ) → col < 4 → (r : ℕ) → r < 4 →
+            clane_f32 out.new (col * 4 + r)
+            ≡ specs.lc_fma_tree32
+                (lane_f32 right.now (col * 4))
+                (lane_f32 right.now (col * 4 + 1))
+                (lane_f32 right.now (col * 4 + 2))
+                (lane_f32 right.now (col * 4 + 3))
+                (lane_f32 left.now r)
+                (lane_f32 left.now (4 + r))
+                (lane_f32 left.now (8 + r))
+                (lane_f32 left.now (12 + r))
+    }
+{
+    let c0 = load_col4_dup8(left, 0);
+    let c1 = load_col4_dup8(left, 4);
+    let c2 = load_col4_dup8(left, 8);
+    let c3 = load_col4_dup8(left, 12);
+
+    store_lc8_fma(right, 0, c0, c1, c2, c3, out, 0);
+    store_lc8_fma(right, 8, c0, c1, c2, c3, out, 8);
+}
+
+/// Batch `HMM_LinearCombineV4M4` using `f32x4` balanced 2-way tree.
+#[inline(never)]
+pub fn linear_combine_batch_tree_opt(vs: &[f32], m: &[f32], out: &mut [f32], n: usize)
+    requires {
+        (n ≤ 65536)
+        × (4 * n ≤ length vs.now)
+        × (16 ≤ length m.now)
+        × (4 * n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < n → (r : ℕ) → r < 4 →
+            clane_f32 out.new (4 * k + r)
+            ≡ specs.lc_tree32
+                (lane_f32 vs.now (4 * k))
+                (lane_f32 vs.now (4 * k + 1))
+                (lane_f32 vs.now (4 * k + 2))
+                (lane_f32 vs.now (4 * k + 3))
+                (lane_f32 m.now r)
+                (lane_f32 m.now (4 + r))
+                (lane_f32 m.now (8 + r))
+                (lane_f32 m.now (12 + r))
+    }
+{
+    let c0 = load_col4(m, 0);
+    let c1 = load_col4(m, 4);
+    let c2 = load_col4(m, 8);
+    let c3 = load_col4(m, 12);
+    let mut k: usize = 0;
+    while k < n {
+        let base = 4 * k;
+        store_lc4_tree(vs, base, c0, c1, c2, c3, out, base);
+        k += 1;
+    }
+}
+
+/// Batch `HMM_LinearCombineV4M4` using AVX2 `f32x8` (2 Vec4s per iteration) + `f32x4` tail,
+/// reusing `dsp_core::{load_f32x8, store_f32x8, fir_mac_fma_f32x8}`.
+#[inline(never)]
+pub fn linear_combine_batch_fma_opt(vs: &[f32], m: &[f32], out: &mut [f32], n: usize)
+    requires {
+        (n ≤ 65536)
+        × (4 * n ≤ length vs.now)
+        × (16 ≤ length m.now)
+        × (4 * n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < n → (r : ℕ) → r < 4 →
+            clane_f32 out.new (4 * k + r)
+            ≡ specs.lc_fma_tree32
+                (lane_f32 vs.now (4 * k))
+                (lane_f32 vs.now (4 * k + 1))
+                (lane_f32 vs.now (4 * k + 2))
+                (lane_f32 vs.now (4 * k + 3))
+                (lane_f32 m.now r)
+                (lane_f32 m.now (4 + r))
+                (lane_f32 m.now (8 + r))
+                (lane_f32 m.now (12 + r))
+    }
+{
+    let c0_8 = load_col4_dup8(m, 0);
+    let c1_8 = load_col4_dup8(m, 4);
+    let c2_8 = load_col4_dup8(m, 8);
+    let c3_8 = load_col4_dup8(m, 12);
+
+    let mut k: usize = 0;
+    while k + 2 <= n {
+        let base = 4 * k;
+        store_lc8_fma(vs, base, c0_8, c1_8, c2_8, c3_8, out, base);
+        k += 2;
+    }
+
+    if k < n {
+        let base = 4 * k;
+        let c0_4 = load_col4(m, 0);
+        let c1_4 = load_col4(m, 4);
+        let c2_4 = load_col4(m, 8);
+        let c3_4 = load_col4(m, 12);
+        store_lc4_fma(vs, base, c0_4, c1_4, c2_4, c3_4, out, base);
+    }
+}
+
+/// Batch `HMM_MulM4` over `n` pairs of 4x4 matrices using AVX2 `f32x8` balanced FMA.
+#[inline(never)]
+pub fn mul_m4_batch_fma_opt(lefts: &[f32], rights: &[f32], out: &mut [f32], n: usize)
+    requires {
+        (n ≤ 65536)
+        × (16 * n ≤ length lefts.now)
+        × (16 * n ≤ length rights.now)
+        × (16 * n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures elems {
+        (k : ℕ) → k < n → (col : ℕ) → col < 4 → (r : ℕ) → r < 4 →
+            clane_f32 out.new (16 * k + col * 4 + r)
+            ≡ specs.lc_fma_tree32
+                (lane_f32 rights.now (16 * k + col * 4))
+                (lane_f32 rights.now (16 * k + col * 4 + 1))
+                (lane_f32 rights.now (16 * k + col * 4 + 2))
+                (lane_f32 rights.now (16 * k + col * 4 + 3))
+                (lane_f32 lefts.now (16 * k + r))
+                (lane_f32 lefts.now (16 * k + 4 + r))
+                (lane_f32 lefts.now (16 * k + 8 + r))
+                (lane_f32 lefts.now (16 * k + 12 + r))
+    }
+{
+    let mut k: usize = 0;
+    while k < n {
+        let mbase = 16 * k;
+        let c0 = load_col4_dup8(lefts, mbase);
+        let c1 = load_col4_dup8(lefts, mbase + 4);
+        let c2 = load_col4_dup8(lefts, mbase + 8);
+        let c3 = load_col4_dup8(lefts, mbase + 12);
+
+        store_lc8_fma(rights, mbase, c0, c1, c2, c3, out, mbase);
+        store_lc8_fma(rights, mbase + 8, c0, c1, c2, c3, out, mbase + 8);
+        k += 1;
+    }
+}
+
+#[test]
+fn test_linear_combine_and_mul_m4_opt()
+    panics_only_if { ⊤ }
+{
+    let m: [f32; 16] = [
+        1.0, 2.0, 3.0, 4.0,
+        5.0, 6.0, 7.0, 8.0,
+        9.0, 10.0, 11.0, 12.0,
+        13.0, 14.0, 15.0, 16.0,
+    ];
+    let v: [f32; 4] = [1.0, 2.0, 3.0, 4.0];
+    let mut out_tree: [f32; 4] = [0.0; 4];
+    let mut out_fma: [f32; 4] = [0.0; 4];
+    linear_combine_v4_m4_tree_opt(&v, &m, &mut out_tree);
+    linear_combine_v4_m4_fma_opt(&v, &m, &mut out_fma);
+    assert_eq!(out_tree[0], 90.0);
+    assert_eq!(out_tree[3], 120.0);
+    assert_eq!(out_fma[0], 90.0);
+    assert_eq!(out_fma[3], 120.0);
+
+    let m2: [f32; 16] = [
+        17.0, 18.0, 19.0, 20.0,
+        21.0, 22.0, 23.0, 24.0,
+        25.0, 26.0, 27.0, 28.0,
+        29.0, 30.0, 31.0, 32.0,
+    ];
+    let mut out_mt: [f32; 16] = [0.0; 16];
+    let mut out_mf: [f32; 16] = [0.0; 16];
+    mul_m4_tree_opt(&m, &m2, &mut out_mt);
+    mul_m4_fma_opt(&m, &m2, &mut out_mf);
+    assert_eq!(out_mt[0], 538.0);
+    assert_eq!(out_mt[15], 1240.0);
+    assert_eq!(out_mf[0], 538.0);
+    assert_eq!(out_mf[15], 1240.0);
+
+    let vs: [f32; 12] = [1.0, 2.0, 3.0, 4.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let mut out_b: [f32; 12] = [0.0; 12];
+    linear_combine_batch_fma_opt(&vs, &m, &mut out_b, 3);
+    assert_eq!(out_b[0], 90.0);
+    assert_eq!(out_b[4], 1.0);
+    assert_eq!(out_b[11], 16.0);
+}

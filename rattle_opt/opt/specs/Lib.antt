@@ -1,0 +1,54 @@
+-- Balanced 2-way tree and balanced 2-way FMA specifications for HandmadeMath
+-- `HMM_LinearCombineV4M4` and `HMM_MulM4`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.dsp_core.specs.Dot use fir_mac_fma32
+from Rattle.dsp_core.specs.Lanes use lane_f32
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary32
+from reals.Rational.Rat use ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌
+from std.List use List
+
+-- Balanced 2-way unfused binary32 tree: ((v0*c0 + v1*c1) + (v2*c2 + v3*c3)).
+abbrev pub lc_tree32 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float
+lc_tree32 v0 v1 v2 v3 c0 c1 c2 c3 =
+    add binary32
+        (add binary32 (mul binary32 v0 c0) (mul binary32 v1 c1))
+        (add binary32 (mul binary32 v2 c2) (mul binary32 v3 c3))
+
+-- Balanced 2-way FMA binary32 tree:
+--   fma(v0, c0, v1*c1) + fma(v2, c2, v3*c3)
+-- Reuses `dsp_core.specs.Dot.fir_mac_fma32`.
+abbrev pub lc_fma_tree32 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float
+lc_fma_tree32 v0 v1 v2 v3 c0 c1 c2 c3 =
+    add binary32
+        (fir_mac_fma32 (mul binary32 v1 c1) v0 c0)
+        (fir_mac_fma32 (mul binary32 v3 c3) v2 c2)
+
+-- Exact rational 4-term balanced 2-way tree: ((v0*c0 + v1*c1) + (v2*c2 + v3*c3)).
+abbrev pub lc_tree_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+lc_tree_q v0 v1 v2 v3 c0 c1 c2 c3 =
+    ((v0 *ℚ c0) +ℚ (v1 *ℚ c1)) +ℚ ((v2 *ℚ c2) +ℚ (v3 *ℚ c3))
+
+-- Helper sequence indexing a 4-tuple of rationals for `dsp_core`'s `dot_4way_eq_seq_q`.
+abbrev pub vec4_q : ℚ → ℚ → ℚ → ℚ → ℕ → ℚ
+vec4_q a0 _ _ _ zero = a0
+vec4_q _ a1 _ _ (suc zero) = a1
+vec4_q _ _ a2 _ (suc (suc zero)) = a2
+vec4_q _ _ _ a3 (suc (suc (suc _))) = a3
+
+-- Row `r` (0 <= r < 4) of column-major `HMM_LinearCombineV4M4(v, m)`, balanced tree.
+abbrev pub lc_row_tree32 : List Float → List Float → ℕ → Float
+lc_row_tree32 v m r =
+    lc_tree32
+        (lane_f32 v 0) (lane_f32 v 1) (lane_f32 v 2) (lane_f32 v 3)
+        (lane_f32 m r) (lane_f32 m (4 + r)) (lane_f32 m (8 + r)) (lane_f32 m (12 + r))
+
+-- Row `r` (0 <= r < 4) of column-major `HMM_LinearCombineV4M4(v, m)`, balanced FMA tree.
+abbrev pub lc_row_fma_tree32 : List Float → List Float → ℕ → Float
+lc_row_fma_tree32 v m r =
+    lc_fma_tree32
+        (lane_f32 v 0) (lane_f32 v 1) (lane_f32 v 2) (lane_f32 v 3)
+        (lane_f32 m r) (lane_f32 m (4 + r)) (lane_f32 m (8 + r)) (lane_f32 m (12 + r))

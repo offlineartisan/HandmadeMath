@@ -1,0 +1,31 @@
+-- Exact IEEE-754 serial specification and rational (ℚ) specification for
+-- HandmadeMath `HMM_LinearCombineV4M4` (`((t0 + t1) + t2) + t3`).
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.dsp_core.specs.Lanes use lane_f32
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary32
+from reals.Rational.Rat use ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌
+from std.List use List
+
+-- Serial 4-term binary32 linear combination: (((v0*c0 + v1*c1) + v2*c2) + v3*c3).
+abbrev pub lc_serial32 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float
+lc_serial32 v0 v1 v2 v3 c0 c1 c2 c3 =
+    add binary32
+        (add binary32
+            (add binary32 (mul binary32 v0 c0) (mul binary32 v1 c1))
+            (mul binary32 v2 c2))
+        (mul binary32 v3 c3)
+
+-- Exact rational 4-term linear combination matching serial evaluation order.
+abbrev pub lc_serial_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+lc_serial_q v0 v1 v2 v3 c0 c1 c2 c3 =
+    (((v0 *ℚ c0) +ℚ (v1 *ℚ c1)) +ℚ (v2 *ℚ c2)) +ℚ (v3 *ℚ c3)
+
+-- Row `r` (0 <= r < 4) of column-major `HMM_LinearCombineV4M4(v, m)`.
+abbrev pub lc_row_serial32 : List Float → List Float → ℕ → Float
+lc_row_serial32 v m r =
+    lc_serial32
+        (lane_f32 v 0) (lane_f32 v 1) (lane_f32 v 2) (lane_f32 v 3)
+        (lane_f32 m r) (lane_f32 m (4 + r)) (lane_f32 m (8 + r)) (lane_f32 m (12 + r))
